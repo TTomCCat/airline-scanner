@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { AlertTriangle, Save } from 'lucide-react';
 import TicketFields from './TicketFields.jsx';
 import { saveTicket } from '../lib/db.js';
@@ -20,6 +20,11 @@ export default function TicketResult({ parsed, saved = [], onSaved, onCancel }) 
   const tickets = ticketsFromParsed(parsed, note);
   const matches = duplicatesOf(tickets, saved);
 
+  // A new pass starts at the top, so the duplicate warning is the first thing read
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+
   async function save() {
     if (saving) return;
     setSaving(true);
@@ -35,17 +40,7 @@ export default function TicketResult({ parsed, saved = [], onSaved, onCancel }) 
 
   return (
     <section className="card">
-      <h2>{t('passengerInfo')}</h2>
-      {tickets.map((tk, i) => (
-        <TicketFields key={i} ticket={{ ...tk, note: '' }} />
-      ))}
-
-      {parsed.warnings.length > 0 && (
-        <p className="muted with-icon">
-          <AlertTriangle size={14} /> {parsed.warnings.join(', ')}
-        </p>
-      )}
-
+      <h2 className="sr-only">{t('passengerInfo')}</h2>
       {matches.length > 0 && (
         <div className="dup-warn" role="alert">
           <strong className="with-icon">
@@ -60,6 +55,15 @@ export default function TicketResult({ parsed, saved = [], onSaved, onCancel }) 
           </ul>
           <span className="muted small">{t('dupSaveHint')}</span>
         </div>
+      )}
+      {tickets.map((tk, i) => (
+        <TicketFields key={i} ticket={{ ...tk, note: '' }} />
+      ))}
+
+      {parsed.warnings.length > 0 && (
+        <p className="muted with-icon">
+          <AlertTriangle size={14} /> {parsed.warnings.join(', ')}
+        </p>
       )}
 
       <label className="note-label">
@@ -80,7 +84,14 @@ export default function TicketResult({ parsed, saved = [], onSaved, onCancel }) 
         />
       </label>
 
-      <div className="actions">
+      <button className="link" onClick={() => setShowRaw(!showRaw)}>
+        {showRaw ? t('hideRaw') : t('showRaw')}
+      </button>
+      {showRaw && <pre className="raw">{parsed.raw}</pre>}
+
+      {/* Sticks to the bottom of the screen so Save never needs a scroll */}
+      <div className="save-bar">
+        {error && <p className="status error-text">{error}</p>}
         <button className="primary" onClick={save} disabled={saving}>
           {saving ? (
             <>
@@ -95,12 +106,7 @@ export default function TicketResult({ parsed, saved = [], onSaved, onCancel }) 
         <button onClick={onCancel} disabled={saving}>
           {t('cancelScan')}
         </button>
-        <button className="link" onClick={() => setShowRaw(!showRaw)}>
-          {showRaw ? t('hideRaw') : t('showRaw')}
-        </button>
       </div>
-      {error && <p className="status error-text">{error}</p>}
-      {showRaw && <pre className="raw">{parsed.raw}</pre>}
     </section>
   );
 }

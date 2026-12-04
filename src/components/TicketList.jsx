@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, CloudUpload, FileSpreadsheet, ListFilter, NotebookPen, Pencil, ScanBarcode, Search, Ticket, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, CloudUpload, ExternalLink, FileSpreadsheet, ListFilter, LogOut, NotebookPen, Pencil, ScanBarcode, Search, Ticket, Trash2, X } from 'lucide-react';
 import { listTickets, deleteTicket, deleteTickets, deleteFlight, clearAll, flightKey, updateTicket, restoreTickets } from '../lib/db.js';
 import { groupByFlight, filterTickets, findDuplicates, hasFilters, EMPTY_FILTERS } from '../lib/groups.js';
 import { exportFlight, exportAll } from '../lib/exportXlsx.js';
-import { isConfigured as sheetsConfigured, loadGis, uploadToSheets } from '../lib/googleSheets.js';
-import GoogleAccountBar from './GoogleAccountBar.jsx';
+import { isConfigured as sheetsConfigured, loadGis, uploadToSheets, signOut, useGoogleAccount } from '../lib/googleSheets.js';
 import Menu from './Menu.jsx';
 import { useT } from '../lib/i18n.js';
 import { relTime, shortTime, useNow } from '../lib/time.js';
@@ -122,6 +121,7 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const now = useNow();
+  const account = useGoogleAccount();
 
   async function load() {
     try {
@@ -230,6 +230,12 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
     setUploading(false);
   }
 
+  function doSignOut() {
+    if (!confirm(t('gConfirmSignOut', { email: account.email }))) return;
+    signOut();
+    onToast({ text: t('gSignedOut'), kind: 'ok' });
+  }
+
   function toggleGroup(key) {
     setCollapsed((s) => {
       const next = new Set(s);
@@ -259,32 +265,37 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   return (
     <section>
       <div className="card filters">
-        <label className="search">
-          <Search size={18} aria-hidden="true" />
-          <input
-            type="search"
-            value={filters.q}
-            onChange={setF('q')}
-            placeholder={t('searchPlaceholder')}
-            aria-label={t('searchPlaceholder')}
-          />
-          {filters.q && (
-            <button className="icon-btn" onClick={() => setFilters({ ...filters, q: '' })} aria-label={t('clearSearch')}>
-              <X size={16} />
-            </button>
-          )}
-        </label>
-        <div className="filters-head">
-          <button className="link" onClick={() => setShowFilters(!showFilters)} aria-expanded={showFilters}>
-            <ListFilter size={16} /> {t('filters')} {filtering ? t('filtering') : ''}
-            {showFilters ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        <div className="search-row">
+          <label className="search">
+            <Search size={18} aria-hidden="true" />
+            <input
+              type="search"
+              value={filters.q}
+              onChange={setF('q')}
+              placeholder={t('searchPlaceholder')}
+              aria-label={t('searchPlaceholder')}
+            />
+            {filters.q && (
+              <button className="icon-btn" onClick={() => setFilters({ ...filters, q: '' })} aria-label={t('clearSearch')}>
+                <X size={16} />
+              </button>
+            )}
+          </label>
+          <button
+            className={`filter-btn ${filtering ? 'primary' : ''}`}
+            onClick={() => setShowFilters(!showFilters)}
+            aria-expanded={showFilters}
+            aria-label={`${t('filters')} ${filtering ? t('filtering') : ''}`.trim()}
+            title={t('filters')}
+          >
+            <ListFilter size={18} />
           </button>
-          {filtering && (
-            <button className="link" onClick={() => setFilters(EMPTY_FILTERS)}>
-              <X size={16} /> {t('clearFilters')}
-            </button>
-          )}
         </div>
+        {filtering && (
+          <button className="link" onClick={() => setFilters(EMPTY_FILTERS)}>
+            <X size={16} /> {t('clearFilters')}
+          </button>
+        )}
         {showFilters && (
           <div className="inputs">
             <label>
@@ -324,8 +335,6 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
         )}
       </div>
 
-      {sheetsConfigured() && <GoogleAccountBar busy={busy} onToast={onToast} />}
-
       <div className="list-bar">
         <span className="muted small">
           {filtering ? t('nOfTotal', { n: shown.length, total: tickets.length }) : t('nTickets', { n: tickets.length })} ·{' '}
@@ -342,10 +351,12 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
           )}
           <Menu
             label={t('moreActions')}
-            disabled={busy || !shown.length}
+            disabled={busy}
             items={[
-              sheetsConfigured() && { label: filtering ? t('gUploadFiltered') : t('gUpload'), icon: CloudUpload, onClick: uploadEverything },
-              { label: filtering ? t('deleteFiltered') : t('deleteAll'), icon: Trash2, onClick: removeAll, danger: true },
+              sheetsConfigured() && { label: filtering ? t('gUploadFiltered') : t('gUpload'), icon: CloudUpload, onClick: uploadEverything, disabled: !shown.length },
+              account.sheetUrl && { label: t('gOpenSheet'), icon: ExternalLink, onClick: () => window.open(account.sheetUrl, '_blank', 'noopener,noreferrer') },
+              account.signedIn && { label: `${t('gSignOut')} (${account.email})`, icon: LogOut, onClick: doSignOut },
+              { label: filtering ? t('deleteFiltered') : t('deleteAll'), icon: Trash2, onClick: removeAll, danger: true, disabled: !shown.length },
             ]}
           />
         </div>
