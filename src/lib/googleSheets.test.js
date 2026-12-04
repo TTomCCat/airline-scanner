@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planUpload, quoteTab, ticketRow, headerRow } from './googleSheets.js';
+import { parseTab, planUpload, quoteTab, ticketRow, headerRow } from './googleSheets.js';
 
 const tk = (id, extra = {}) => ({ id, flight: 'VN 213', flightDate: '2026-11-22', name: 'NGUYEN/AN', seat: '12A', raw: 'M1X', note: '', savedAt: 1, ...extra });
 const group = (tickets, flight = 'VN 213') => ({ flight, flightDate: '2026-11-22', tickets });
@@ -39,5 +39,21 @@ describe('helpers', () => {
     expect(row).toHaveLength(10);
     expect(row[3]).toBe('SGN');
     expect(row[9]).toBe('x');
+  });
+});
+
+describe('parseTab', () => {
+  const header = ['Time', 'Flight', 'Date', 'From', 'To', 'Name', 'Seat', 'Raw', 'Note', 'ID'];
+
+  it('reads the ticket rows and skips blank ones', () => {
+    const row = ['10:00', 'VN 213', '2026-11-22', 'SGN', 'HAN', 'DOE/JOHN', '12A', 'M1', 'wheelchair', 'a1'];
+    expect(parseTab('VN213', [header, row, []]).tickets).toEqual([
+      { id: 'a1', time: '10:00', name: 'DOE/JOHN', seat: '12A', note: 'wheelchair' },
+    ]);
+  });
+
+  it('ignores tabs the app did not write', () => {
+    expect(parseTab('Sheet1', [['hello']])).toBeNull();
+    expect(parseTab('Empty')).toBeNull();
   });
 });

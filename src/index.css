@@ -475,3 +475,14 @@ textarea { font-family: var(--font-code); font-size: 0.85rem; }
 
 /* Rows that are buttons only for tapping keep normal text weight */
 .group-title, .pax-main, .flight-counter { font-weight: 400; }
+
+/* Sheet overview */
+.overview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.overview h2 { margin: 0; font-size: 1rem; }
+.overview label { display: block; margin-top: 12px; }
+select { font: inherit; width: 100%; min-height: 44px; margin-top: 4px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card-2); color: var(--text); }
+.overview-scroll { overflow-x: auto; margin-top: 12px; }
+.overview table { width: 100%; border-collapse: collapse; font-size: 0.85rem; text-align: left; }
+.overview th, .overview td { padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+.overview th { color: var(--muted); font-weight: 500; }
+.overview td:first-child { font-weight: 700; }

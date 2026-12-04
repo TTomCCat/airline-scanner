@@ -44,6 +44,16 @@ export function ticketRow(tk) {
 /** 'VN0213 22-11' → "'VN0213 22-11'" (A1 notation quoting). */
 export const quoteTab = (title) => `'${title.replace(/'/g, "''")}'`;
 
+/** Rows of one tab as read back from the sheet → what the overview shows. null for tabs this app didn't write. */
+export function parseTab(title, rows = []) {
+  if (rows[0]?.[ID_COL] !== 'ID') return null;
+  const tickets = rows
+    .slice(1)
+    .filter((r) => r?.[ID_COL])
+    .map((r) => ({ id: r[ID_COL], time: r[0] || '', name: r[5] || '', seat: r[6] || '', note: r[8] || '' }));
+  return { title, tickets };
+}
+
 /** Tab name per flight group (stable, so the same flight always lands in the same tab). */
 export const tabFor = (group) => sheetName(group);
 
@@ -302,6 +312,18 @@ async function findSheet() {
   if (!found) return null;
   setSheetId(id);
   return { id, titles: found };
+}
+
+/** True when the sheet can be read without opening Google's popup. */
+export const canReadSilently = () => hasToken();
+
+/** Everything in the account's sheet: { tabs: [{ title, tickets }] }, or null when there is no sheet yet. */
+export async function readSheet() {
+  await getToken();
+  const sheet = await findSheet();
+  if (!sheet) return null;
+  const values = await prepareTabs(sheet.id, sheet.titles, [], sheet.titles); // no tabs to add: read only
+  return { tabs: [...values].map(([title, rows]) => parseTab(title, rows)).filter(Boolean) };
 }
 
 /** Make sure every tab in `titles` exists, and read the ones in `read` that were already there. */
