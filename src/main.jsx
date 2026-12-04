@@ -9,8 +9,16 @@ import '@fontsource/b612-mono/400.css';
 import '@fontsource/b612-mono/700.css';
 import './index.css';
 
-createRoot(document.getElementById('root')).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const render = () =>
+  createRoot(document.getElementById('root')).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+
+// Sample data on localhost (?mock). The whole branch is removed from the production build.
+if (import.meta.env.DEV) {
+  import('./dev/mockData.js').then((m) => m.runMockFromUrl()).finally(render);
+} else {
+  render();
+}
