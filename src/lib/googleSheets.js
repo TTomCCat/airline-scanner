@@ -6,6 +6,9 @@
 import { useSyncExternalStore } from 'react';
 import { sheetName, formatSavedAt } from './exportXlsx.js';
 import { t } from './i18n.js';
+import { parseBCBP } from './bcbp.js';
+import { ticketsFromParsed } from './tickets.js';
+import { groupByFlight } from './groups.js';
 
 // OAuth Client IDs are public (Google sends them to every browser); VITE_GOOGLE_CLIENT_ID can override this one.
 export const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '45070709097-cdoubncdc977lvbnkanjujmbvt67go70.apps.googleusercontent.com';
@@ -85,6 +88,74 @@ export function planUpload(groups, existing = new Map()) {
     }
   }
   return { data, added, updated };
+}
+
+/** "21/11/2026 08:05:09" (as written by formatSavedAt) → ms, or 0. */
+function parseSavedAt(text) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/.exec(text || '');
+  return m ? new Date(m[3], m[2] - 1, m[1], m[4], m[5], m[6]).getTime() : 0;
+}
+
+/**
+ * Sheet row → ticket, or null when it has no id or no readable barcode.
+ * The barcode gives booking ref, cabin etc.; the sheet's own columns win over it.
+ */
+export function ticketFromRow(row) {
+  const [saved, flight, flightDate, from, to, name, seat, raw, note] = row.map((v) => String(v ?? ''));
+  const id = String(row[ID_COL] ?? '');
+  if (!id || !raw) return null;
+  const savedAt = parseSavedAt(saved);
+  let legs;
+  try {
+    legs = ticketsFromParsed(parseBCBP(raw, savedAt ? new Date(savedAt) : new Date()), note || '');
+  } catch {
+    return null;
+  }
+  const leg = legs.find((l) => l.flight === flight && l.from === from) || legs[0];
+  if (!leg) return null;
+  return {
+    ...leg,
+    id,
+    flight: flight || leg.flight,
+    flightDate: flightDate || leg.flightDate,
+    from: from || leg.from,
+    to: to || leg.to,
+    name: name || leg.name,
+    seat: seat || '',
+    note: note || '',
+    savedAt,
+    createdAt: savedAt,
+    updatedAt: savedAt,
+  };
+}
+
+/**
+ * Compare this device with the sheet. Only adds: tickets present on both sides are left alone.
+ * @param local  tickets on this device
+ * @param tabs   Map(tabTitle → rows); tabs without our header row are ignored
+ * @returns {{ toDownload: object[], toUpload: object[], skipped: number }}
+ */
+export function planSync(local, tabs) {
+  const have = new Set(local.map((tk) => tk.id));
+  const inSheet = new Set();
+  const toDownload = [];
+  let skipped = 0;
+  for (const rows of tabs.values()) {
+    if (rows[0]?.[ID_COL] !== 'ID') continue;
+    for (const row of rows.slice(1)) {
+      if (!row?.some((v) => v !== '')) continue;
+      const id = row[ID_COL];
+      if (id) {
+        if (inSheet.has(id)) continue;
+        inSheet.add(id);
+        if (have.has(id)) continue;
+      }
+      const tk = ticketFromRow(row);
+      if (tk) toDownload.push(tk);
+      else skipped++;
+    }
+  }
+  return { toDownload, toUpload: local.filter((tk) => !inSheet.has(tk.id)), skipped };
 }
 
 // ---------- account + stored spreadsheet id ----------
@@ -238,7 +309,7 @@ class ApiError extends Error {
 }
 
 async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(`${API}${path}`, {
+  const res = await fetch(path.startsWith('https:') ? path : `${API}${path}`, {
     method,
     headers: { Authorization: `Bearer ${await getToken()}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
@@ -277,6 +348,74 @@ async function tabTitles(id) {
   }
 }
 
+const DRIVE_FILES = 'https://www.googleapis.com/drive/v3/files';
+
+/**
+ * The spreadsheet this account already uses: the one remembered on this device, otherwise
+ * (new phone, cleared browser) the latest one in Drive that this app created. null when there is none.
+ */
+async function findSheet() {
+  const stored = getSheetId();
+  const titles = stored ? await tabTitles(stored) : null;
+  if (titles) return { id: stored, titles };
+
+  const q = "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false";
+  const res = await api(`${DRIVE_FILES}?q=${encodeURIComponent(q)}&orderBy=modifiedTime%20desc&pageSize=1&fields=files(id)`);
+  const id = res.files?.[0]?.id;
+  const found = id ? await tabTitles(id) : null;
+  if (!found) return null;
+  setSheetId(id);
+  return { id, titles: found };
+}
+
+/** Make sure every tab in `titles` exists, and read the ones in `read` that were already there. */
+async function prepareTabs(id, present, titles, read) {
+  const missing = titles.filter((title) => !present.includes(title));
+  if (missing.length) {
+    await api(`/${id}:batchUpdate`, { method: 'POST', body: { requests: missing.map((title) => ({ addSheet: { properties: { title } } })) } });
+  }
+  const existing = new Map();
+  const toRead = read.filter((title) => present.includes(title));
+  if (toRead.length) {
+    const qs = toRead.map((title) => `ranges=${encodeURIComponent(`${quoteTab(title)}!A:${LAST_COL}`)}`).join('&');
+    const res = await api(`/${id}/values:batchGet?${qs}`);
+    (res.valueRanges || []).forEach((vr, i) => existing.set(toRead[i], vr.values || []));
+  }
+  return existing;
+}
+
+async function writeRows(id, data) {
+  if (data.length) await api(`/${id}/values:batchUpdate`, { method: 'POST', body: { valueInputOption: 'RAW', data } });
+}
+
+/**
+ * Two-way add: tickets missing from the sheet are appended, tickets missing here are returned
+ * for the caller to store. Nothing is overwritten or deleted on either side.
+ */
+export async function syncWithSheets(local) {
+  if (!isConfigured()) throw new Error(t('gNotConfigured'));
+  await getToken();
+  let sheet;
+  try {
+    sheet = await findSheet();
+  } catch (e) {
+    // Never create a second sheet when we couldn't look for the first one
+    throw e.status === 403 ? new Error(t('gFindFailed', { msg: e.message })) : e;
+  }
+
+  const titles = [...new Set(groupByFlight(local).map(tabFor))];
+  if (!sheet) {
+    if (!local.length) return { uploaded: 0, downloaded: [], skipped: 0 };
+    sheet = { id: await createSpreadsheet(titles), titles };
+  }
+  const existing = await prepareTabs(sheet.id, sheet.titles, [], sheet.titles);
+  const { toDownload, toUpload, skipped } = planSync(local, existing);
+  const groups = groupByFlight(toUpload);
+  await prepareTabs(sheet.id, sheet.titles, groups.map(tabFor), []);
+  await writeRows(sheet.id, planUpload(groups, existing).data);
+  return { uploaded: toUpload.length, downloaded: toDownload, skipped };
+}
+
 /**
  * Upload flight groups. Creates the spreadsheet on first use, adds missing tabs,
  * updates rows whose ticket id is already there and appends the rest.
@@ -284,28 +423,19 @@ async function tabTitles(id) {
 export async function uploadToSheets(groups) {
   if (!isConfigured()) throw new Error(t('gNotConfigured'));
   const titles = [...new Set(groups.map(tabFor))];
-  const existing = new Map();
+  let existing = new Map();
 
   await getToken(); // sign in first, so we know which account's sheet to use
-  let id = getSheetId();
-  let present = id ? await tabTitles(id) : null;
-  if (!present) {
-    id = await createSpreadsheet(titles);
-    present = titles; // all brand new and empty
-  } else {
-    const missing = titles.filter((title) => !present.includes(title));
-    if (missing.length) {
-      await api(`/${id}:batchUpdate`, { method: 'POST', body: { requests: missing.map((title) => ({ addSheet: { properties: { title } } })) } });
-    }
-    const toRead = titles.filter((title) => present.includes(title));
-    if (toRead.length) {
-      const qs = toRead.map((title) => `ranges=${encodeURIComponent(`${quoteTab(title)}!A:${LAST_COL}`)}`).join('&');
-      const res = await api(`/${id}/values:batchGet?${qs}`);
-      (res.valueRanges || []).forEach((vr, i) => existing.set(toRead[i], vr.values || []));
-    }
-  }
+  // If Drive can't be searched, uploading still works: it just starts a new sheet
+  const sheet = await findSheet().catch((e) => {
+    if (e.status === 403) return null;
+    throw e;
+  });
+  let id = sheet?.id;
+  if (!sheet) id = await createSpreadsheet(titles); // all brand new and empty
+  else existing = await prepareTabs(id, sheet.titles, titles, titles);
 
   const { data, added, updated } = planUpload(groups, existing);
-  if (data.length) await api(`/${id}/values:batchUpdate`, { method: 'POST', body: { valueInputOption: 'RAW', data } });
+  await writeRows(id, data);
   return { added, updated, url: sheetUrl(id) };
 }

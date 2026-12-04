@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowUpDown, Check, ChevronDown, ChevronUp, CloudUpload, ExternalLink, FileSpreadsheet, ListFilter, LogOut, NotebookPen, Pencil, ScanBarcode, Search, Ticket, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpDown, Check, ChevronDown, ChevronUp, CloudUpload, ExternalLink, FileSpreadsheet, ListFilter, LogOut, NotebookPen, Pencil, RefreshCw, ScanBarcode, Search, Ticket, Trash2, X } from 'lucide-react';
 import { listTickets, deleteTicket, deleteTickets, deleteFlight, clearAll, flightKey, updateTicket, restoreTickets } from '../lib/db.js';
 import { groupByFlight, filterTickets, findDuplicates, sortBySeat, hasFilters, EMPTY_FILTERS } from '../lib/groups.js';
 import { exportFlight, exportAll } from '../lib/exportXlsx.js';
-import { isConfigured as sheetsConfigured, loadGis, uploadToSheets, signOut, useGoogleAccount } from '../lib/googleSheets.js';
+import { isConfigured as sheetsConfigured, loadGis, uploadToSheets, syncWithSheets, signOut, useGoogleAccount } from '../lib/googleSheets.js';
 import Menu from './Menu.jsx';
 import { useT } from '../lib/i18n.js';
 import { useSetting } from '../lib/settings.js';
@@ -123,6 +123,7 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   const [sort, setSort] = useSetting('sort');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const now = useNow();
   const account = useGoogleAccount();
 
@@ -236,6 +237,21 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
     setUploading(false);
   }
 
+  /** Add what's missing on each side, using every ticket (filters don't apply). */
+  async function sync() {
+    setSyncing(true);
+    await run(async () => {
+      const { uploaded, downloaded, skipped } = await syncWithSheets(tickets);
+      // restoreTickets overwrites by id, so check again that nothing here is replaced
+      const have = new Set((await listTickets()).map((tk) => tk.id));
+      const fresh = downloaded.filter((tk) => !have.has(tk.id));
+      await restoreTickets(fresh);
+      const text = t('gSynced', { up: uploaded, down: fresh.length }) + (skipped ? t('gSyncSkipped', { n: skipped }) : '');
+      onToast({ text, kind: skipped ? 'warn' : 'ok' });
+    });
+    setSyncing(false);
+  }
+
   function doSignOut() {
     if (!confirm(t('gConfirmSignOut', { email: account.email }))) return;
     signOut();
@@ -248,6 +264,12 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
 
   const setF = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
 
+  const syncButton = sheetsConfigured() && (
+    <button className="small-btn" disabled={busy} onClick={sync}>
+      {syncing ? <span className="spinner" aria-hidden="true" /> : <RefreshCw size={16} aria-hidden="true" />} {t('gSync')}
+    </button>
+  );
+
   if (!tickets) return <p className="muted">{t('loading')}</p>;
   if (error) return <p className="card error">{t('storageError', { msg: error })}</p>;
   if (!tickets.length)
@@ -259,6 +281,8 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
         <button className="primary" onClick={onGoScan}>
           <ScanBarcode size={16} /> {t('emptyCta')}
         </button>
+        {/* a new phone starts empty: this brings the tickets back from the sheet */}
+        {syncButton && <div className="actions">{syncButton}</div>}
       </div>
     );
 
@@ -340,6 +364,7 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
           {filtering ? t('nOfTotal', { n: shown.length, total: tickets.length }) : t('nTickets', { n: tickets.length })} ·{' '}
           {t('nFlights', { n: groups.length })}
         </span>
+        {syncButton}
         <div className="list-bar-actions">
           <button className="small-btn" onClick={() => setSort(sort === 'seat' ? 'time' : 'seat')} title={t('sortHint')}>
             <ArrowUpDown size={16} aria-hidden="true" /> {sort === 'seat' ? t('sortSeat') : t('sortTime')}

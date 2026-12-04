@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planUpload, quoteTab, ticketRow, headerRow } from './googleSheets.js';
+import { planUpload, planSync, ticketFromRow, quoteTab, ticketRow, headerRow } from './googleSheets.js';
 
 const tk = (id, extra = {}) => ({ id, flight: 'VN 213', flightDate: '2026-11-22', name: 'NGUYEN/AN', seat: '12A', raw: 'M1X', note: '', savedAt: 1, ...extra });
 const group = (tickets, flight = 'VN 213') => ({ flight, flightDate: '2026-11-22', tickets });
@@ -26,6 +26,40 @@ describe('planUpload', () => {
   it('keeps flights in separate tabs', () => {
     const { data } = planUpload([group([tk('a')]), group([tk('b', { flight: 'VJ 1' })], 'VJ 1')]);
     expect(data.map((d) => d.range)).toContain("'VJ1 22-11'!A2:J2");
+  });
+});
+
+const RAW = 'M1DOE/JOHN MR         EABC123 SGNKULMH 0759 322Y026D0010 100';
+const row = (id, extra = {}) =>
+  ticketRow({ id, flight: 'MH 0759', flightDate: '2026-11-18', from: 'SGN', to: 'KUL', name: 'DOE/JOHN', seat: '30F', raw: RAW, note: 'wheelchair', savedAt: new Date(2026, 10, 18, 8, 5, 9).getTime(), ...extra });
+
+describe('ticketFromRow', () => {
+  it('rebuilds a ticket, letting the sheet columns win over the barcode', () => {
+    expect(ticketFromRow(row('a'))).toMatchObject({ id: 'a', pnr: 'ABC123', seat: '30F', note: 'wheelchair', flightDate: '2026-11-18', savedAt: new Date(2026, 10, 18, 8, 5, 9).getTime() });
+  });
+
+  it('rejects rows without an id or a readable barcode', () => {
+    expect(ticketFromRow(row(''))).toBeNull();
+    expect(ticketFromRow(row('a', { raw: 'hello' }))).toBeNull();
+  });
+});
+
+describe('planSync', () => {
+  const tabs = new Map([
+    ['MH0759 18-11', [headerRow(), row('a'), row('b'), [], row('', { name: 'TYPED' }), row('b')]],
+    ['My notes', [['anything'], ['else']]],
+  ]);
+
+  it('downloads what is only in the sheet and uploads what is only here', () => {
+    const { toDownload, toUpload, skipped } = planSync([tk('a'), tk('c')], tabs);
+    expect(toDownload.map((x) => x.id)).toEqual(['b']);
+    expect(toUpload.map((x) => x.id)).toEqual(['c']);
+    expect(skipped).toBe(1);
+  });
+
+  it('does nothing the second time', () => {
+    const first = planSync([tk('a')], new Map([['x', [headerRow(), row('a')]]]));
+    expect(first).toEqual({ toDownload: [], toUpload: [], skipped: 0 });
   });
 });
 
