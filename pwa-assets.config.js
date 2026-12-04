@@ -5,9 +5,9 @@ export default defineConfig({
   headLinkOptions: { preset: '2023' },
   preset: {
     ...minimal2023Preset,
-    // Android "maskable" and iPhone icons get a solid navy background around the logo
-    maskable: { ...minimal2023Preset.maskable, resizeOptions: { background: '#1f3a5f' } },
-    apple: { ...minimal2023Preset.apple, resizeOptions: { background: '#1f3a5f' } },
+    // Android "maskable" and iPhone icons get a solid yellow background around the logo
+    maskable: { ...minimal2023Preset.maskable, resizeOptions: { background: '#ffc61a' } },
+    apple: { ...minimal2023Preset.apple, resizeOptions: { background: '#ffc61a' } },
   },
   images: ['public/logo.svg'],
 });

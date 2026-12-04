@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowUpDown, Check, ChevronDown, ChevronUp, CloudUpload, ExternalLink, FileSpreadsheet, ListFilter, LogOut, NotebookPen, Pencil, ScanBarcode, Search, Ticket, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpDown, Check, ChevronDown, ChevronUp, FileSpreadsheet, ListFilter, NotebookPen, Pencil, ScanBarcode, Search, Ticket, Trash2, X } from 'lucide-react';
 import { listTickets, deleteTicket, deleteTickets, deleteFlight, clearAll, flightKey, updateTicket, restoreTickets } from '../lib/db.js';
 import { groupByFlight, filterTickets, findDuplicates, sortBySeat, hasFilters, EMPTY_FILTERS } from '../lib/groups.js';
 import { exportFlight, exportAll } from '../lib/exportXlsx.js';
-import { isConfigured as sheetsConfigured, loadGis, uploadToSheets, signOut, useGoogleAccount } from '../lib/googleSheets.js';
+import { uploadToSheets } from '../lib/googleSheets.js';
 import Menu from './Menu.jsx';
+import GoogleCard from './GoogleCard.jsx';
 import { useT } from '../lib/i18n.js';
 import { useSetting } from '../lib/settings.js';
 import { relTime, shortTime, useNow } from '../lib/time.js';
@@ -124,7 +125,6 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const now = useNow();
-  const account = useGoogleAccount();
 
   async function load() {
     try {
@@ -139,8 +139,6 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
 
   useEffect(() => {
     load();
-    // Load Google Sign-In early so the sign-in popup opens directly from the button tap
-    if (sheetsConfigured()) loadGis().catch(() => {});
   }, []);
 
   const filtering = hasFilters(filters);
@@ -236,12 +234,6 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
     setUploading(false);
   }
 
-  function doSignOut() {
-    if (!confirm(t('gConfirmSignOut', { email: account.email }))) return;
-    signOut();
-    onToast({ text: t('gSignedOut'), kind: 'ok' });
-  }
-
   function toggleGroup(key, isCollapsed) {
     setToggled((m) => new Map(m).set(key, !isCollapsed));
   }
@@ -252,6 +244,7 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   if (error) return <p className="card error">{t('storageError', { msg: error })}</p>;
   if (!tickets.length)
     return (
+      <>
       <div className="card empty-state">
         <Ticket size={40} strokeWidth={1.5} aria-hidden="true" />
         <h2>{t('emptyTitle')}</h2>
@@ -260,11 +253,25 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
           <ScanBarcode size={16} /> {t('emptyCta')}
         </button>
       </div>
+      <GoogleCard onToast={onToast} primary={false} />
+      </>
     );
 
   return (
     <section>
-      <div className="card filters">
+      <GoogleCard
+        onToast={onToast}
+        onUpload={shown.length ? uploadEverything : undefined}
+        uploading={uploading}
+        busy={busy}
+        uploadLabel={filtering ? t('gUploadFiltered') : t('gUpload')}
+      >
+        <button disabled={busy || !shown.length} onClick={exportEverything}>
+          <FileSpreadsheet size={16} aria-hidden="true" /> {filtering ? t('exportFiltered') : t('exportAll')}
+        </button>
+      </GoogleCard>
+
+      <div className="filters">
         <div className="search-row">
           <label className="search">
             <Search size={18} aria-hidden="true" />
@@ -282,13 +289,13 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
             )}
           </label>
           <button
-            className={`filter-btn ${filtering ? 'primary' : ''}`}
+            className={`filter-btn ${filtering ? 'on' : ''}`}
             onClick={() => setShowFilters(!showFilters)}
             aria-expanded={showFilters}
             aria-label={`${t('filters')} ${filtering ? t('filtering') : ''}`.trim()}
             title={t('filters')}
           >
-            <ListFilter size={18} />
+            <ListFilter size={18} aria-hidden="true" /> <span>{t('filters')}</span>
           </button>
         </div>
         {filtering && (
@@ -340,25 +347,14 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
           {filtering ? t('nOfTotal', { n: shown.length, total: tickets.length }) : t('nTickets', { n: tickets.length })} ·{' '}
           {t('nFlights', { n: groups.length })}
         </span>
-        {sheetsConfigured() && (
-          <button className="small-btn" disabled={busy || !shown.length} onClick={uploadEverything}>
-            {uploading ? <span className="spinner" aria-hidden="true" /> : <CloudUpload size={16} aria-hidden="true" />}{' '}
-            {uploading ? t('gUploading') : filtering ? t('gUploadFiltered') : t('gUpload')}
-          </button>
-        )}
         <div className="list-bar-actions">
           <button className="small-btn" onClick={() => setSort(sort === 'seat' ? 'time' : 'seat')} title={t('sortHint')}>
             <ArrowUpDown size={16} aria-hidden="true" /> {sort === 'seat' ? t('sortSeat') : t('sortTime')}
-          </button>
-          <button className="small-btn" disabled={busy || !shown.length} onClick={exportEverything}>
-            <FileSpreadsheet size={16} /> {filtering ? t('exportFiltered') : t('exportAll')}
           </button>
           <Menu
             label={t('moreActions')}
             disabled={busy}
             items={[
-              account.sheetUrl && { label: t('gOpenSheet'), icon: ExternalLink, onClick: () => window.open(account.sheetUrl, '_blank', 'noopener,noreferrer') },
-              account.signedIn && { label: `${t('gSignOut')} (${account.email})`, icon: LogOut, onClick: doSignOut },
               { label: filtering ? t('deleteFiltered') : t('deleteAll'), icon: Trash2, onClick: removeAll, danger: true, disabled: !shown.length },
             ]}
           />

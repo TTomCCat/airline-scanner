@@ -26,12 +26,19 @@ export default function TicketFields({ ticket: tk }) {
     <div className="ticket">
       <div className="ticket-main">
         <div className="ticket-top">
-          <span className="ticket-kind">{t('boardingPass')}</span>
           <span className="ticket-flight code-font">{tk.flight}</span>
+          <span className="muted">{formatDate(tk.flightDate)}</span>
+        </div>
+        <div className="who">
+          <div className="seat-sign">
+            <span>{t('fSeat')}</span>
+            <strong className="code-font">{tk.seat || '—'}</strong>
+          </div>
+          <Field label={t('fPassenger')} value={tk.name} big />
         </div>
         <div className="route">
           <div>
-            <div className="code">{tk.from}</div>
+            <div className="code code-font">{tk.from}</div>
             <div className="city">{tk.fromCity}</div>
           </div>
           <div className="flight-path" aria-hidden="true">
@@ -40,31 +47,25 @@ export default function TicketFields({ ticket: tk }) {
             <span className="path-line" />
           </div>
           <div className="right">
-            <div className="code">{tk.to}</div>
+            <div className="code code-font">{tk.to}</div>
             <div className="city">{tk.toCity}</div>
           </div>
         </div>
         <div className="grid">
-          <Field label={t('fPassenger')} value={tk.name} big />
-          <Field label={t('fDate')} value={formatDate(tk.flightDate)} />
-          <Field label={t('fClass')} value={tk.cabinName ? `${tk.cabinName} (${tk.cabin})` : tk.cabin} />
-          <Field label={t('fPnr')} value={tk.pnr} code />
-          <Field label={t('fTicketNo')} value={tk.ticketNumber} code />
-          <Field label={t('fFrequentFlyer')} value={ff} />
-          <Field label={t('fBaggage')} value={tk.freeBaggage} />
+          <Field label={t('fGate')} value={tk.gate} code />
+          <Field label={t('fBoarding')} value={tk.boardingTime} code />
         </div>
       </div>
 
       <div className="ticket-tear" aria-hidden="true" />
 
-      <div className="ticket-stub">
-        <div className="stub-seat">
-          <span className="label">{t('fSeat')}</span>
-          <span className="code-font">{tk.seat || '—'}</span>
-        </div>
-        <Field label={t('fGate')} value={tk.gate} code />
-        <Field label={t('fBoarding')} value={tk.boardingTime} code />
+      <div className="ticket-stub grid">
+        <Field label={t('fClass')} value={tk.cabinName ? `${tk.cabinName} (${tk.cabin})` : tk.cabin} />
         <Field label={t('fSequence')} value={tk.sequence} code />
+        <Field label={t('fPnr')} value={tk.pnr} code />
+        <Field label={t('fTicketNo')} value={tk.ticketNumber} code />
+        <Field label={t('fFrequentFlyer')} value={ff} />
+        <Field label={t('fBaggage')} value={tk.freeBaggage} />
       </div>
       {(tk.note || tk.notes) && <p className="notes">{tk.note || tk.notes}</p>}
     </div>

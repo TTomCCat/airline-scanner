@@ -214,6 +214,13 @@ async function signInWith(chooseAccount) {
 /** Sign in from a button (always lets the user pick the account). */
 export const signIn = () => signInWith(true).then(() => auth.email);
 
+/** Sign in, then look up this account's sheet so "Open Google Sheet" works right away (also on a new phone). */
+export async function connect() {
+  const email = await signIn();
+  await findSheet().catch(() => {}); // no link yet is fine: the next upload finds or creates it
+  return email;
+}
+
 /** Sign out: revoke the token at Google and forget the account on this device (its sheet link is kept for next time). */
 export function signOut() {
   const old = auth?.token;

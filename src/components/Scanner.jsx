@@ -138,10 +138,14 @@ export default function Scanner({ onText }) {
             <Camera size={30} strokeWidth={1.75} aria-hidden="true" />
           </span>
           <span className="vf-title">{t('tapToScan')}</span>
-          <span className="vf-sub">
-            <ScanBarcode size={14} aria-hidden="true" /> {t('tapToScanSub')}
-          </span>
+          <span className="vf-cta">{t('useCamera')}</span>
         </button>
+      )}
+
+      {!cameraOn && (
+        <p className="usb-line">
+          <ScanBarcode size={16} aria-hidden="true" /> {t('usbReady')}
+        </p>
       )}
 
       {cameraOn && cam && (cam.zoom || cam.torch) && (

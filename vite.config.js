@@ -45,8 +45,8 @@ export default defineConfig(({ command }) => {
           short_name: 'Boarding Pass',
           description: 'Scan and save airline boarding passes — works offline.',
           lang: 'vi',
-          theme_color: '#1f3a5f',
-          background_color: '#1f3a5f',
+          theme_color: '#ffc61a',
+          background_color: '#ffc61a',
           display: 'standalone',
           start_url: './',
           scope: './',
@@ -59,7 +59,7 @@ export default defineConfig(({ command }) => {
         },
         workbox: {
           // Everything the app needs offline, including the ~950 KB barcode decoder (.wasm) and the Excel library
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm,woff2}'],
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           navigateFallback: 'index.html',
           cleanupOutdatedCaches: true,
