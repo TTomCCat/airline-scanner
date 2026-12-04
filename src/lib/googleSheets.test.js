@@ -59,7 +59,31 @@ describe('planSync', () => {
 
   it('does nothing the second time', () => {
     const first = planSync([tk('a')], new Map([['x', [headerRow(), row('a')]]]));
-    expect(first).toEqual({ toDownload: [], toUpload: [], skipped: 0 });
+    expect(first).toMatchObject({ toDownload: [], toUpload: [], toUpdate: [], toRemove: [], skipped: 0 });
+  });
+
+  const sheet = new Map([['x', [headerRow(), row('a'), row('b')]]]);
+
+  it('removes only tickets deleted here, never ones this device simply lacks', () => {
+    expect(planSync([], sheet).toRemove).toEqual([]);
+    const plan = planSync([], sheet, { deleted: new Set(['b']) });
+    expect(plan.toRemove).toEqual([{ id: 'b', title: 'x', row: 3 }]);
+    expect(plan.toDownload.map((x) => x.id)).toEqual(['a']);
+  });
+
+  it('keeps a ticket that was restored with Undo', () => {
+    expect(planSync([tk('b')], sheet, { deleted: new Set(['b']) }).toRemove).toEqual([]);
+  });
+
+  it('rewrites only rows edited here', () => {
+    const plan = planSync([tk('a'), tk('b', { seat: '1C' })], sheet, { edited: new Set(['b']) });
+    expect(plan.toUpdate).toHaveLength(1);
+    expect(plan.toUpdate[0].range).toBe("'x'!A3:J3");
+    expect(plan.toUpdate[0].values[0][6]).toBe('1C');
+  });
+
+  it('does not upload again a ticket whose row was removed elsewhere', () => {
+    expect(planSync([tk('c'), tk('d')], sheet, { synced: new Set(['c']) }).toUpload.map((x) => x.id)).toEqual(['d']);
   });
 });
 

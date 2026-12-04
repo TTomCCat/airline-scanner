@@ -237,16 +237,21 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
     setUploading(false);
   }
 
-  /** Add what's missing on each side, using every ticket (filters don't apply). */
+  /** Sheet follows this device, and tickets from other devices come in. Filters don't apply. */
   async function sync() {
     setSyncing(true);
     await run(async () => {
-      const { uploaded, downloaded, skipped } = await syncWithSheets(tickets);
+      const { uploaded, updated, removed, downloaded, skipped } = await syncWithSheets(tickets, (n) => confirm(t('gConfirmRemove', { n })));
       // restoreTickets overwrites by id, so check again that nothing here is replaced
       const have = new Set((await listTickets()).map((tk) => tk.id));
       const fresh = downloaded.filter((tk) => !have.has(tk.id));
       await restoreTickets(fresh);
-      const text = t('gSynced', { up: uploaded, down: fresh.length }) + (skipped ? t('gSyncSkipped', { n: skipped }) : '');
+      const text = [
+        t('gSynced', { up: uploaded, down: fresh.length }),
+        updated ? t('gSyncUpdated', { n: updated }) : '',
+        removed ? t('gSyncRemoved', { n: removed }) : '',
+        skipped ? t('gSyncSkipped', { n: skipped }) : '',
+      ].join('');
       onToast({ text, kind: skipped ? 'warn' : 'ok' });
     });
     setSyncing(false);
