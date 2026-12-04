@@ -1,6 +1,5 @@
 // Ticket storage in the browser's IndexedDB (stays on this device).
 import { openDB } from 'idb';
-import { markDeleted, markEdited, markRestored } from './syncMarks.js';
 
 let dbPromise;
 function db() {
@@ -63,19 +62,16 @@ export async function updateTicket(id, patch) {
     updatedAt: Date.now(),
   });
   await tx.done;
-  markEdited(id);
 }
 
 export async function deleteTicket(id) {
   await (await db()).delete('tickets', id);
-  markDeleted([id]);
 }
 
 /** Delete several tickets in one transaction. */
 export async function deleteTickets(ids) {
   const tx = (await db()).transaction('tickets', 'readwrite');
   await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
-  markDeleted(ids);
 }
 
 /** Delete every ticket of one flight (flight number + date). */
@@ -88,12 +84,8 @@ export async function deleteFlight(key) {
 export async function restoreTickets(tickets) {
   const tx = (await db()).transaction('tickets', 'readwrite');
   await Promise.all([...tickets.map((t) => tx.store.put(t)), tx.done]);
-  markRestored(tickets.map((t) => t.id));
 }
 
 export async function clearAll() {
-  const d = await db();
-  const ids = await d.getAllKeys('tickets');
-  await d.clear('tickets');
-  markDeleted(ids);
+  await (await db()).clear('tickets');
 }

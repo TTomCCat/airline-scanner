@@ -6,10 +6,6 @@
 import { useSyncExternalStore } from 'react';
 import { sheetName, formatSavedAt } from './exportXlsx.js';
 import { t } from './i18n.js';
-import { parseBCBP } from './bcbp.js';
-import { ticketsFromParsed } from './tickets.js';
-import { groupByFlight } from './groups.js';
-import { getMarks, markSynced } from './syncMarks.js';
 
 // OAuth Client IDs are public (Google sends them to every browser); VITE_GOOGLE_CLIENT_ID can override this one.
 export const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '45070709097-cdoubncdc977lvbnkanjujmbvt67go70.apps.googleusercontent.com';
@@ -89,86 +85,6 @@ export function planUpload(groups, existing = new Map()) {
     }
   }
   return { data, added, updated };
-}
-
-/** "21/11/2026 08:05:09" (as written by formatSavedAt) → ms, or 0. */
-function parseSavedAt(text) {
-  const m = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/.exec(text || '');
-  return m ? new Date(m[3], m[2] - 1, m[1], m[4], m[5], m[6]).getTime() : 0;
-}
-
-/**
- * Sheet row → ticket, or null when it has no id or no readable barcode.
- * The barcode gives booking ref, cabin etc.; the sheet's own columns win over it.
- */
-export function ticketFromRow(row) {
-  const [saved, flight, flightDate, from, to, name, seat, raw, note] = row.map((v) => String(v ?? ''));
-  const id = String(row[ID_COL] ?? '');
-  if (!id || !raw) return null;
-  const savedAt = parseSavedAt(saved);
-  let legs;
-  try {
-    legs = ticketsFromParsed(parseBCBP(raw, savedAt ? new Date(savedAt) : new Date()), note || '');
-  } catch {
-    return null;
-  }
-  const leg = legs.find((l) => l.flight === flight && l.from === from) || legs[0];
-  if (!leg) return null;
-  return {
-    ...leg,
-    id,
-    flight: flight || leg.flight,
-    flightDate: flightDate || leg.flightDate,
-    from: from || leg.from,
-    to: to || leg.to,
-    name: name || leg.name,
-    seat: seat || '',
-    note: note || '',
-    savedAt,
-    createdAt: savedAt,
-    updatedAt: savedAt,
-  };
-}
-
-/**
- * Compare this device with the sheet.
- * @param local  tickets on this device
- * @param tabs   Map(tabTitle → rows); tabs without our header row are ignored
- * @param marks  { deleted, edited, synced } Sets from syncMarks.js
- * @returns toDownload / toUpload tickets, toUpdate [{ id, range, values }] for rows edited here,
- *          toRemove [{ id, title, row }] for tickets deleted here, skipped row count, inSheet ids
- */
-export function planSync(local, tabs, marks = {}) {
-  const { deleted = new Set(), edited = new Set(), synced = new Set() } = marks;
-  const mine = new Map(local.map((tk) => [tk.id, tk]));
-  const inSheet = new Set();
-  const toDownload = [];
-  const toUpdate = [];
-  const toRemove = [];
-  let skipped = 0;
-  for (const [title, rows] of tabs) {
-    if (rows[0]?.[ID_COL] !== 'ID') continue;
-    rows.forEach((row, i) => {
-      if (i === 0 || !row?.some((v) => v !== '')) return;
-      const id = row[ID_COL];
-      // an id that is back on this device (Undo) is no longer deleted
-      if (id && deleted.has(id) && !mine.has(id)) return void toRemove.push({ id, title, row: i + 1 });
-      if (id) {
-        if (inSheet.has(id)) return;
-        inSheet.add(id);
-        if (mine.has(id)) {
-          if (edited.has(id)) toUpdate.push({ id, range: `${quoteTab(title)}!A${i + 1}:${LAST_COL}${i + 1}`, values: [ticketRow(mine.get(id))] });
-          return;
-        }
-      }
-      const tk = ticketFromRow(row);
-      if (tk) toDownload.push(tk);
-      else skipped++;
-    });
-  }
-  // A ticket that was in the sheet and no longer is was removed on purpose: don't put it back
-  const toUpload = local.filter((tk) => !inSheet.has(tk.id) && !synced.has(tk.id));
-  return { toDownload, toUpload, toUpdate, toRemove, skipped, inSheet };
 }
 
 // ---------- account + stored spreadsheet id ----------
@@ -401,58 +317,6 @@ async function writeRows(id, data) {
   if (data.length) await api(`/${id}/values:batchUpdate`, { method: 'POST', body: { valueInputOption: 'RAW', data } });
 }
 
-/** Delete whole rows. Bottom rows first, so the row numbers above stay valid. */
-async function removeRows(id, rows) {
-  const res = await api(`/${id}?fields=sheets.properties(sheetId,title)`);
-  const gid = new Map((res.sheets || []).map((s) => [s.properties.title, s.properties.sheetId]));
-  const requests = [...rows]
-    .sort((a, b) => b.row - a.row)
-    .map(({ title, row }) => ({ deleteDimension: { range: { sheetId: gid.get(title), dimension: 'ROWS', startIndex: row - 1, endIndex: row } } }));
-  await api(`/${id}:batchUpdate`, { method: 'POST', body: { requests } });
-}
-
-/**
- * Make the sheet follow this device: add its new tickets, rewrite the ones edited here and remove
- * the ones deleted here. Tickets only in the sheet are returned for the caller to store.
- * @param confirmRemove  (count) → boolean, asked before any row is removed
- */
-export async function syncWithSheets(local, confirmRemove = () => false) {
-  if (!isConfigured()) throw new Error(t('gNotConfigured'));
-  await getToken();
-  let sheet;
-  try {
-    sheet = await findSheet();
-  } catch (e) {
-    // Never create a second sheet when we couldn't look for the first one
-    throw e.status === 403 ? new Error(t('gFindFailed', { msg: e.message })) : e;
-  }
-
-  const titles = [...new Set(groupByFlight(local).map(tabFor))];
-  if (!sheet) {
-    if (!local.length) return { uploaded: 0, updated: 0, removed: 0, downloaded: [], skipped: 0 };
-    sheet = { id: await createSpreadsheet(titles), titles };
-  }
-  const read = () => prepareTabs(sheet.id, sheet.titles, [], sheet.titles);
-  let existing = await read();
-  let plan = planSync(local, existing, getMarks(sheet.id));
-
-  let removed = 0;
-  const gone = new Set(plan.toRemove.map((r) => r.id)).size;
-  if (gone && confirmRemove(gone)) {
-    await removeRows(sheet.id, plan.toRemove);
-    removed = gone;
-    existing = await read(); // rows moved up
-    plan = planSync(local, existing, getMarks(sheet.id));
-  }
-
-  const { toUpload, toUpdate, toDownload, skipped, inSheet } = plan;
-  const groups = groupByFlight(toUpload);
-  await prepareTabs(sheet.id, sheet.titles, groups.map(tabFor), []);
-  await writeRows(sheet.id, [...toUpdate.map(({ range, values }) => ({ range, values })), ...planUpload(groups, existing).data]);
-  markSynced(sheet.id, [...inSheet, ...toUpload.map((tk) => tk.id)], [...toUpdate, ...toUpload].map((x) => x.id));
-  return { uploaded: toUpload.length, updated: toUpdate.length, removed, downloaded: toDownload, skipped };
-}
-
 /**
  * Upload flight groups. Creates the spreadsheet on first use, adds missing tabs,
  * updates rows whose ticket id is already there and appends the rest.
@@ -474,6 +338,5 @@ export async function uploadToSheets(groups) {
 
   const { data, added, updated } = planUpload(groups, existing);
   await writeRows(id, data);
-  markSynced(id, groups.flatMap((g) => g.tickets.map((tk) => tk.id)));
   return { added, updated, url: sheetUrl(id) };
 }
