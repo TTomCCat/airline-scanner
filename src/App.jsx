@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertTriangle, Download, Languages, Moon, Plane, ScanBarcode, Sun, SunMoon, Ticket } from 'lucide-react';
+import { AlertTriangle, Download, Languages, Moon, Plane, ScanBarcode, Sheet, Sun, SunMoon, Ticket } from 'lucide-react';
 import Scanner from './components/Scanner.jsx';
 import TicketResult from './components/TicketResult.jsx';
 import TicketList from './components/TicketList.jsx';
+import SheetsTab from './components/SheetsTab.jsx';
+import { isConfigured as sheetsConfigured } from './lib/googleSheets.js';
 import Toast from './components/Toast.jsx';
 import ScanFlash from './components/ScanFlash.jsx';
 import Menu from './components/Menu.jsx';
@@ -174,6 +176,12 @@ export default function App() {
             <span>{t('tabSaved')}</span>
             {saved.length > 0 && <span className="tab-count">{saved.length}</span>}
           </button>
+          {sheetsConfigured() && (
+            <button className={tab === 'sheets' ? 'active' : ''} aria-current={tab === 'sheets' ? 'page' : undefined} onClick={() => setTab('sheets')}>
+              <Sheet size={20} aria-hidden="true" />
+              <span>{t('tabSheets')}</span>
+            </button>
+          )}
         </nav>
       </header>
       <UpdateBar onOfflineReady={offlineReady} />
@@ -210,6 +218,7 @@ export default function App() {
           </>
         )}
         {tab === 'saved' && <TicketList onToast={setToast} onChanged={setSaved} onGoScan={() => setTab('scan')} />}
+        {tab === 'sheets' && <SheetsTab tickets={saved} onToast={setToast} />}
       </main>
       <VersionFooter />
       <Toast toast={toast} onDone={hideToast} />

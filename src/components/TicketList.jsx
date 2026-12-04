@@ -3,9 +3,7 @@ import { AlertTriangle, ArrowUpDown, Check, ChevronDown, ChevronUp, FileSpreadsh
 import { listTickets, deleteTicket, deleteTickets, deleteFlight, clearAll, flightKey, updateTicket, restoreTickets } from '../lib/db.js';
 import { groupByFlight, filterTickets, findDuplicates, sortBySeat, hasFilters, EMPTY_FILTERS } from '../lib/groups.js';
 import { exportFlight, exportAll } from '../lib/exportXlsx.js';
-import { uploadToSheets } from '../lib/googleSheets.js';
 import Menu from './Menu.jsx';
-import GoogleCard from './GoogleCard.jsx';
 import { useT } from '../lib/i18n.js';
 import { useSetting } from '../lib/settings.js';
 import { relTime, shortTime, useNow } from '../lib/time.js';
@@ -123,7 +121,6 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   const [toggled, setToggled] = useState(() => new Map());
   const [sort, setSort] = useSetting('sort');
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const now = useNow();
 
   async function load() {
@@ -224,16 +221,6 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
     run(() => exportAll(groups), t('exportedAll', { n: shown.length, flights: groups.length }));
   }
 
-  /** Everything currently shown → the user's Google Sheet (one tab per flight, rows matched by ticket id). */
-  async function uploadEverything() {
-    setUploading(true);
-    await run(async () => {
-      const { added, updated } = await uploadToSheets(groups);
-      onToast({ text: t('gUploaded', { added, updated }), kind: 'ok' });
-    });
-    setUploading(false);
-  }
-
   function toggleGroup(key, isCollapsed) {
     setToggled((m) => new Map(m).set(key, !isCollapsed));
   }
@@ -244,7 +231,6 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   if (error) return <p className="card error">{t('storageError', { msg: error })}</p>;
   if (!tickets.length)
     return (
-      <>
       <div className="card empty-state">
         <Ticket size={40} strokeWidth={1.5} aria-hidden="true" />
         <h2>{t('emptyTitle')}</h2>
@@ -253,24 +239,10 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
           <ScanBarcode size={16} /> {t('emptyCta')}
         </button>
       </div>
-      <GoogleCard onToast={onToast} primary={false} />
-      </>
     );
 
   return (
     <section>
-      <GoogleCard
-        onToast={onToast}
-        onUpload={shown.length ? uploadEverything : undefined}
-        uploading={uploading}
-        busy={busy}
-        uploadLabel={filtering ? t('gUploadFiltered') : t('gUpload')}
-      >
-        <button disabled={busy || !shown.length} onClick={exportEverything}>
-          <FileSpreadsheet size={16} aria-hidden="true" /> {filtering ? t('exportFiltered') : t('exportAll')}
-        </button>
-      </GoogleCard>
-
       <div className="filters">
         <div className="search-row">
           <label className="search">
@@ -350,6 +322,9 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
         <div className="list-bar-actions">
           <button className="small-btn" onClick={() => setSort(sort === 'seat' ? 'time' : 'seat')} title={t('sortHint')}>
             <ArrowUpDown size={16} aria-hidden="true" /> {sort === 'seat' ? t('sortSeat') : t('sortTime')}
+          </button>
+          <button className="small-btn" disabled={busy || !shown.length} onClick={exportEverything}>
+            <FileSpreadsheet size={16} aria-hidden="true" /> {filtering ? t('exportFiltered') : t('exportAll')}
           </button>
           <Menu
             label={t('moreActions')}
