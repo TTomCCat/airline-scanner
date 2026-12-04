@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupByFlight, filterTickets, findDuplicates, matchesFor, fold, EMPTY_FILTERS, hasFilters } from './groups.js';
+import { groupByFlight, filterTickets, findDuplicates, matchesFor, sortBySeat, fold, EMPTY_FILTERS, hasFilters } from './groups.js';
 
 const at = (s) => new Date(s).getTime();
 const t = (o) => ({ flight: 'VN 213', flightDate: '2026-11-21', seat: '12A', name: 'NGUYEN VAN A', savedAt: 0, ...o });
@@ -24,6 +24,18 @@ describe('groupByFlight', () => {
 
   it('puts past flights after upcoming ones', () => {
     expect(groups.at(-1).flight).toBe('VJ 120');
+  });
+});
+
+describe('sortBySeat', () => {
+  const order = (...seats) => sortBySeat(seats.map((seat) => ({ seat }))).map((x) => x.seat);
+
+  it('sorts by row number, then letter, ignoring leading zeros', () => {
+    expect(order('12B', '002C', '12A', '3A')).toEqual(['002C', '3A', '12A', '12B']);
+  });
+
+  it('puts tickets without a seat last', () => {
+    expect(order('', '30F', undefined, '1A')).toEqual(['1A', '30F', '', undefined]);
   });
 });
 

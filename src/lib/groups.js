@@ -28,6 +28,17 @@ export function groupByFlight(tickets, now = today()) {
   return [...upcoming, ...past];
 }
 
+/** Cabin order: row 2 before row 12, then by letter. Tickets without a seat go last. */
+export function sortBySeat(tickets) {
+  const seat = (t) => fold(t.seat).replace(/^0+/, '');
+  return [...tickets].sort((a, b) => {
+    const x = seat(a);
+    const y = seat(b);
+    if (!x || !y) return !x - !y;
+    return x.localeCompare(y, 'en', { numeric: true });
+  });
+}
+
 /** Lowercase, strip accents (đ → d) and spaces, for forgiving text matching. */
 export function fold(s) {
   return String(s ?? '')

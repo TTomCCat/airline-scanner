@@ -1,9 +1,10 @@
-// Small on/off preferences, remembered per device.
+// Small preferences, remembered per device.
 import { useSyncExternalStore } from 'react';
 
 const DEFAULTS = {
   sound: true, // beep after each scan
   keepScanning: false, // save every scan straight away, camera stays on
+  sort: 'time', // passengers in a flight: 'time' (newest first) | 'seat'
   theme: 'auto', // 'auto' (follow the device) | 'light' | 'dark'
 };
 const PREFIX = 'setting:';

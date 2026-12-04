@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, CloudUpload, ExternalLink, FileSpreadsheet, ListFilter, LogOut, NotebookPen, Pencil, ScanBarcode, Search, Ticket, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpDown, Check, ChevronDown, ChevronUp, CloudUpload, ExternalLink, FileSpreadsheet, ListFilter, LogOut, NotebookPen, Pencil, ScanBarcode, Search, Ticket, Trash2, X } from 'lucide-react';
 import { listTickets, deleteTicket, deleteTickets, deleteFlight, clearAll, flightKey, updateTicket, restoreTickets } from '../lib/db.js';
-import { groupByFlight, filterTickets, findDuplicates, hasFilters, EMPTY_FILTERS } from '../lib/groups.js';
+import { groupByFlight, filterTickets, findDuplicates, sortBySeat, hasFilters, EMPTY_FILTERS } from '../lib/groups.js';
 import { exportFlight, exportAll } from '../lib/exportXlsx.js';
 import { isConfigured as sheetsConfigured, loadGis, uploadToSheets, signOut, useGoogleAccount } from '../lib/googleSheets.js';
 import Menu from './Menu.jsx';
 import { useT } from '../lib/i18n.js';
+import { useSetting } from '../lib/settings.js';
 import { relTime, shortTime, useNow } from '../lib/time.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -117,7 +118,9 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [showFilters, setShowFilters] = useState(false);
   const [open, setOpen] = useState(null); // expanded ticket id
-  const [collapsed, setCollapsed] = useState(() => new Set()); // collapsed flight keys
+  // Flights opened or closed by hand (key → collapsed); the rest follow the default: past ones closed
+  const [toggled, setToggled] = useState(() => new Map());
+  const [sort, setSort] = useSetting('sort');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const now = useNow();
@@ -141,6 +144,9 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
   }, []);
 
   const filtering = hasFilters(filters);
+  // A new search starts with every match visible
+  useEffect(() => setToggled(new Map()), [filters]);
+  const today = localToday();
   // Duplicates are found across ALL tickets, so a filter never hides the other half of a pair
   const dups = useMemo(() => findDuplicates(tickets || []), [tickets]);
   const shown = useMemo(() => (tickets ? filterTickets(tickets, filters, dups) : []), [tickets, filters, dups]);
@@ -149,7 +155,7 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
     for (const tk of tickets || []) if (dups.has(tk.id)) m.set(flightKey(tk), (m.get(flightKey(tk)) || 0) + 1);
     return m;
   }, [tickets, dups]);
-  const groups = useMemo(() => groupByFlight(shown), [shown]);
+  const groups = useMemo(() => groupByFlight(shown, today), [shown, today]);
   const totalByFlight = useMemo(() => {
     const m = new Map();
     for (const tk of tickets || []) m.set(flightKey(tk), (m.get(flightKey(tk)) || 0) + 1);
@@ -236,12 +242,8 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
     onToast({ text: t('gSignedOut'), kind: 'ok' });
   }
 
-  function toggleGroup(key) {
-    setCollapsed((s) => {
-      const next = new Set(s);
-      next.has(key) ? next.delete(key) : next.add(key);
-      return next;
-    });
+  function toggleGroup(key, isCollapsed) {
+    setToggled((m) => new Map(m).set(key, !isCollapsed));
   }
 
   const setF = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
@@ -259,8 +261,6 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
         </button>
       </div>
     );
-
-  const today = localToday();
 
   return (
     <section>
@@ -341,6 +341,9 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
           {t('nFlights', { n: groups.length })}
         </span>
         <div className="list-bar-actions">
+          <button className="small-btn" onClick={() => setSort(sort === 'seat' ? 'time' : 'seat')} title={t('sortHint')}>
+            <ArrowUpDown size={16} aria-hidden="true" /> {sort === 'seat' ? t('sortSeat') : t('sortTime')}
+          </button>
           <button className="small-btn" disabled={busy || !shown.length} onClick={exportEverything}>
             <FileSpreadsheet size={16} /> {filtering ? t('exportFiltered') : t('exportAll')}
           </button>
@@ -365,16 +368,16 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
       {!groups.length && <p className="card muted">{t('noMatch')}</p>}
 
       {groups.map((g) => {
-        const isCollapsed = collapsed.has(g.key);
         const total = totalByFlight.get(g.key) || g.tickets.length;
         const partial = filtering && g.tickets.length !== total;
         const nDup = dupByFlight.get(g.key) || 0;
         const status = g.flightDate === today ? 'today' : g.flightDate > today ? 'upcoming' : 'past';
+        const isCollapsed = toggled.get(g.key) ?? (status === 'past' && !filtering);
         const statusLabel = { today: t('statusToday'), upcoming: t('statusUpcoming'), past: t('statusPast') }[status];
         return (
           <div key={g.key} className={`card group ${status}`}>
             <div className="group-head">
-              <button className="group-title" onClick={() => toggleGroup(g.key)} aria-expanded={!isCollapsed}>
+              <button className="group-title" onClick={() => toggleGroup(g.key, isCollapsed)} aria-expanded={!isCollapsed}>
                 <span className="group-line">
                   <span className="group-flight code-font">{g.flight || '—'}</span>
                   <span className={`status-chip ${status}`}>{statusLabel}</span>
@@ -404,7 +407,7 @@ export default function TicketList({ onToast = () => {}, onChanged = () => {}, o
             </div>
 
             {!isCollapsed &&
-              g.tickets.map((tk) => {
+              (sort === 'seat' ? sortBySeat(g.tickets) : g.tickets).map((tk) => {
                 const dup = dups.get(tk.id);
                 const dupLabel = dup && [dup.seat && t('dupSeatMark'), dup.name && t('dupNameMark')].filter(Boolean).join(', ');
                 return (
